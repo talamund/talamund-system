@@ -34,3 +34,5 @@ Phase 0 abgeschlossen (17.12.2026). Jetzt Phase 1, siehe unten.
 
 ## Aktuelle Phase
 Phase 1 (Server, Backup, ERPNext, Raven, Orchestrator, Adapter, Freigaben) – Planung ab 17.12.2026.
+- Plan: https://claude.ai/artifact/NzpmhkpPWeNqZnuwVRJKEr (10 Schritte, Abnahmeliste)
+- Wartet auf Karsten: Freigabe Server-Bestellung, Sicherungsspeicher, Terminalzugriff über seinen PC.
