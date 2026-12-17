@@ -35,4 +35,6 @@ Phase 0 abgeschlossen (17.12.2026). Jetzt Phase 1, siehe unten.
 ## Aktuelle Phase
 Phase 1 (Server, Backup, ERPNext, Raven, Orchestrator, Adapter, Freigaben) – Planung ab 17.12.2026.
 - Plan: https://claude.ai/artifact/NzpmhkpPWeNqZnuwVRJKEr (10 Schritte, Abnahmeliste)
-- Wartet auf Karsten: Freigabe Server-Bestellung, Sicherungsspeicher, Terminalzugriff über seinen PC.
+- Schritt 1 erledigt (17.12.): Memory Cube M `talamund-1` (4 vCPU, 16 GB, Ubuntu 24.04), selbes Rechenzentrum wie anima-board. Alter Cube anima-board ausgesetzt, nicht gelöscht.
+- Schritt 2 erledigt (17.12.): alle Updates, automatische Sicherheitsupdates, Zeitzone Europe/Berlin, Benutzer `admin` (sudo, nur Schlüssel) und `agenten` (ohne sudo/Schlüssel), Tailscale (Name talamund-1), ufw: eingehend nur über tailscale0 (+41641/udp), SSH: kein Root-Login, keine Passwörter (/etc/ssh/sshd_config.d/10-talamund.conf), Kernel 6.8.0-155. Tests: `ssh admin@talamund-1` ok, root abgelehnt, öffentliche IP Port 22 Timeout.
+- Wartet auf Karsten: IONOS-Firewallregel Port 22 löschen; Notfallzugang über IONOS-Konsole prüfen (Passwort für admin selbst setzen); Anbieter für Sicherungsspeicher (Schritt 3) freigeben.
