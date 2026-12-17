@@ -3,7 +3,7 @@
 Stand: 17.12.2026
 
 ## Aktuelle Phase
-Phase 0 (Annahmen prüfen, Paperclip testen, Architekturbild, Kostenschätzung) – gestartet 17.12.2026.
+Phase 0 abgeschlossen (17.12.2026). Jetzt Phase 1, siehe unten.
 
 ## Rahmen (geändert am 17.12.2026)
 - Vollzeit verfügbar, kein Umsatzdruck. Aufbau des Systems hat Priorität.
@@ -21,10 +21,16 @@ Phase 0 (Annahmen prüfen, Paperclip testen, Architekturbild, Kostenschätzung) 
 - Ablage: privates Repo talamund/talamund-system (dieses Repo).
 - Anima Board: nicht produktiv, keine Abläufe übernehmen. Gremium vorgemerkt (IDEEN.md).
 
-## Ergebnis Phase 0 (Entwurf, wartet auf Abnahme)
+## Ergebnis Phase 0 – ABGENOMMEN am 17.12.2026
 - Prüfbericht: https://claude.ai/artifact/Ukm21ztbpKqV88h89Yuvgc
 - Notizen zum Paperclip-Test: docs/phase0/paperclip-test.md
 - Empfehlung: Paperclip als Orchestrator mit fünf Auflagen.
 
-## Nächster Schritt
-Karsten prüft den Bericht und schreibt "Abgenommen". Danach Detailplan Phase 1.
+## Entscheidungen bei Abnahme (17.12.2026)
+- Orchestrator: Paperclip, mit den fünf Auflagen aus dem Bericht.
+- Gemini: unverändertes `agy` (Google AI Pro) über eigenen Adapter. NICHT Paperclips Antigravity-Anschluss.
+- API-Schlüssel für alle drei Anbieter (Anthropic, OpenAI, Google) als Ausweichweg, wenn Abos nicht reichen. Gesamtgrenze 50 €/Monat.
+- Modell je Aufgabe wählbar (Regeln im Routing, nicht fest pro Agent).
+
+## Aktuelle Phase
+Phase 1 (Server, Backup, ERPNext, Raven, Orchestrator, Adapter, Freigaben) – Planung ab 17.12.2026.
