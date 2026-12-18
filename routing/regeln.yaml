@@ -1,0 +1,61 @@
+# Routing-Regeln für den Verteiler (Phase 1, Schritt 8)
+# Der Verteiler nutzt KEINE KI. Er liest Titel, Beschreibung und Labels einer neuen
+# Aufgabe, geht die Regeln von oben nach unten durch und nimmt die erste, die passt.
+# Jede Entscheidung schreibt er als Kommentar an die Aufgabe und in
+# /var/log/talamund/routing.jsonl (Zeit, Aufgabe, Regel, Agent, Grund).
+version: 1
+
+# Ist eine Aufgabe schon einem Agenten zugewiesen (z. B. von Karsten von Hand),
+# bleibt sie dort. Handwahl schlägt jede Regel.
+handwahl_respektieren: true
+
+# Wenn keine Regel passt:
+standard: "Claude (Abo)"
+
+regeln:
+  - name: recherche
+    wenn:
+      label: [recherche]
+      stichwoerter: [recherch, markt, quelle, quellen, vergleich, finde heraus, wettbewerb, trend]
+    dann: "Gemini (Abo)"
+    grund: "Recherche geht an Gemini (gute Websuche, eigenes Abo-Kontingent)."
+
+  - name: code
+    wenn:
+      label: [code]
+      stichwoerter: [code, skript, script, programm, bug, fehler im, python, javascript, funktion]
+    dann: "Codex (Abo)"
+    grund: "Code-Aufgaben gehen an Codex."
+
+  - name: gegenpruefung
+    wenn:
+      label: [pruefen]
+      stichwoerter: [gegenprüf, gegenpruef, prüfe, pruefe, korrektur]
+    dann: "Codex (Abo)"
+    grund: "Gegenprüfung durch ein anderes Modell als der Verfasser."
+
+  - name: text
+    wenn:
+      label: [text]
+      stichwoerter: [text, artikel, buch, kapitel, entwurf, beschreibung, zusammenfass, plan]
+    dann: "Claude (Abo)"
+    grund: "Texte und Planung gehen an Claude."
+
+# Ausweichweg, wenn das Kontingent eines Agenten leer ist.
+# Erkannt wird das an einem fehlgeschlagenen Lauf, dessen Meldung eines dieser Muster enthält.
+kontingent_leer_muster:
+  - "usage limit"
+  - "rate limit"
+  - "limit reached"
+  - "quota"
+  - "resource_exhausted"
+  - "429"
+
+ausweichweg:
+  "Claude (Abo)": ["Claude (API)"]          # kostet Geld, max. 20 $/Monat, ~2 $/Lauf
+  "Codex (Abo)":  ["Claude (Abo)"]          # Codex nutzt vorher selbst die ChatGPT-Credits
+  "Gemini (Abo)": ["Claude (Abo)", "Codex (Abo)"]   # keine Gemini-API (Entscheidung 18.12.)
+  "Claude (API)": []                        # Ende: Aufgabe anhalten, Karsten informieren
+
+# Höchstens so viele Wechsel je Aufgabe, danach anhalten und melden.
+max_wechsel: 2
