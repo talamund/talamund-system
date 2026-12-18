@@ -1,4 +1,6 @@
 # Routing-Regeln für den Verteiler (Phase 1, Schritt 8)
+# Stichwörter treffen nur am Wortanfang ("plan" trifft "Planung", nicht "Umplanung";
+# "buch" ist entfernt, weil es sonst "Buchung" trifft). Labels gehen vor Stichwörtern.
 # Der Verteiler nutzt KEINE KI. Er liest Titel, Beschreibung und Labels einer neuen
 # Aufgabe, geht die Regeln von oben nach unten durch und nimmt die erste, die passt.
 # Jede Entscheidung schreibt er als Kommentar an die Aufgabe und in
@@ -37,7 +39,7 @@ regeln:
   - name: text
     wenn:
       label: [text]
-      stichwoerter: [text, artikel, buch, kapitel, entwurf, beschreibung, zusammenfass, plan]
+      stichwoerter: [text, artikel, buchkapitel, manuskript, kapitel, entwurf, beschreibung, zusammenfass, plan]
     dann: "Claude (Abo)"
     grund: "Texte und Planung gehen an Claude."
 
@@ -50,6 +52,9 @@ kontingent_leer_muster:
   - "quota"
   - "resource_exhausted"
   - "429"
+  - "credit balance"
+  - "insufficient_quota"
+  - "insufficient credit"
 
 ausweichweg:
   "Claude (Abo)": ["Claude (API)"]          # kostet Geld, max. 20 $/Monat, ~2 $/Lauf
