@@ -1,0 +1,166 @@
+# talamund-1 auf einem neuen Server wiederherstellen
+
+Getestet am 19.12.2026 auf einem leeren Memory Cube M (`talamund-test`, Ubuntu 24.04) mit dem Backup vom 19.12.2026, 10:00 Uhr.
+**Dauer:** rund 27 Minuten vom Einrichten bis zur ERPNext-Anmeldeseite, inklusive Wartezeiten. Davon 3 Minuten Grundlage, 41 Sekunden Backup holen, 15 Minuten ERPNext bauen. Mit Anlegen des Servers und Prüfen etwa eine Stunde einplanen.
+
+Schritte mit **(nicht getestet)** gehören zum Ernstfall, liefen im Test aber nicht.
+
+## Das muss im Passwort-Manager stehen
+- S3-Schlüssel-ID und geheimer S3-Schlüssel (IONOS Object Storage)
+- restic-Passwort. Ohne dieses Passwort ist das Backup wertlos.
+- Region: `eu-central-3`
+- Adresse: `s3:https://s3.eu-central-3.ionoscloud.com/talamund-backup-center-1508`
+- Zugänge zu IONOS und Tailscale, Anmeldungen für ERPNext und Paperclip
+
+## Regeln gegen Doppelbetrieb
+- Läuft talamund-1 noch, darf der neue Server **nie** ins Backup schreiben: kein `restic backup`, `forget` oder `prune`, kein Backup-Timer.
+- restic beim Wiederherstellen immer mit `--no-lock` aufrufen.
+- Paperclip startet mit pausierten Agenten und abgeschaltetem Zeitplan, ERPNext mit stummem Mailversand und ohne Zeitplaner.
+- Die KI-Anmeldungen unter `/home/ki` nur übernehmen, wenn der alte Server endgültig aus ist.
+
+## 1. Server anlegen
+IONOS: Memory Cube M. **Vor** dem Bereitstellen am Laufwerk Ubuntu 24.04 und den öffentlichen SSH-Schlüssel eintragen, nachträglich geht das nicht. Firewall: nur TCP 22 von der eigenen IP-Adresse. Dann als root anmelden.
+
+## 2. Grundlage
+```bash
+export DEBIAN_FRONTEND=noninteractive
+hostnamectl set-hostname NAME && timedatectl set-timezone Europe/Berlin
+echo "127.0.1.1 NAME" >> /etc/hosts
+apt-get update && apt-get -y install ca-certificates curl
+install -m 755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o /usr/share/keyrings/tailscale-archive-keyring.gpg
+curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list -o /etc/apt/sources.list.d/tailscale.list
+printf 'Types: deb\nURIs: https://download.docker.com/linux/ubuntu\nSuites: noble\nComponents: stable\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/docker.asc\n' > /etc/apt/sources.list.d/docker.sources
+apt-get update && apt-get -y full-upgrade
+apt-get -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin restic tailscale jq git bubblewrap nano
+reboot
+```
+Danach `tailscale up --hostname=NAME --accept-dns=false` und den Link bestätigen. Im Ernstfall das alte Gerät vorher in Tailscale entfernen, damit der Name `talamund-1` frei ist **(nicht getestet)**.
+
+## 3. Backup-Zugang eintragen
+```bash
+install -d -m 700 /etc/restic && umask 077
+printf 'AWS_ACCESS_KEY_ID=\nAWS_SECRET_ACCESS_KEY=\nAWS_DEFAULT_REGION=eu-central-3\nRESTIC_REPOSITORY=s3:https://s3.eu-central-3.ionoscloud.com/talamund-backup-center-1508\nRESTIC_PASSWORD_FILE=/etc/restic/password\n' > /etc/restic/env
+nano /etc/restic/env        # die zwei Schlüssel eintragen
+nano /etc/restic/password   # nur das restic-Passwort
+set -a; . /etc/restic/env; set +a
+restic --no-lock snapshots
+```
+
+## 4. Backup in einen Nebenordner holen
+```bash
+install -d -m 700 /wieder
+restic --no-lock restore latest --target /wieder \
+  --exclude '/home/ki/.claude/.credentials.json' --exclude '/home/ki/**/auth.json' --exclude '/home/ki/**/*oauth-token*'
+```
+Die drei `--exclude` lassen die KI-Anmeldungen weg. Ist der alte Server endgültig aus, können sie entfallen **(nicht getestet)**, sonst meldet man die KI-Programme später neu an.
+
+## 5. Benutzer und Programme
+```bash
+W=/wieder
+groupadd -g 1001 agenten; groupadd -g 1002 ki; groupadd -g 1003 kiarbeit
+useradd -u 1000 -g 110 -G sudo,users,docker -s /bin/bash -M -d /home/admin admin
+useradd -u 1001 -g 1001 -G users,kiarbeit -s /bin/bash -M -d /home/agenten agenten
+useradd -u 1002 -g 1002 -G kiarbeit -s /bin/bash -M -d /home/ki ki
+for p in home/admin home/agenten home/ki opt/frappe opt/node opt/paperclip opt/talamund; do cp -a $W/$p /$p; done
+K=/opt/talamund/ki
+install -d -m 755 /usr/local/lib/ki; install -m 644 $K/ki-wrapper-common /usr/local/lib/ki/
+install -m 755 $K/ki-agy $K/ki-claude $K/ki-codex $K/ki-claude-api /usr/local/bin/
+install -m 755 $K/claude-weiche /usr/local/bin/claude
+visudo -cf $K/agenten-ki && install -m 440 $K/agenten-ki /etc/sudoers.d/agenten-ki
+install -d -o agenten -g kiarbeit -m 2750 /var/lib/ki-stage
+install -d -o agenten -g agenten -m 750 /var/log/talamund /var/lib/talamund
+```
+Vor `useradd` mit `getent group 110` prüfen, dass die Gruppe 110 `admin` heißt. Nur im Ernstfall zusätzlich **(nicht getestet)**: `cp -a $W/etc/ki $W/etc/talamund /etc/` und `cp -a $W/etc/sudoers.d/90-admin /etc/sudoers.d/`.
+
+## 6. ERPNext bauen (15 Minuten, läuft neben Schritt 7)
+```bash
+bash /opt/frappe/build.sh > /root/bau.log 2>&1 &
+```
+
+## 7. Paperclip
+Paperclip hat keinen Befehl zum Einspielen. Die Dateien unter `db` wurden im laufenden Betrieb kopiert und sind nicht verlässlich, deshalb die Sicherung (`.sql.gz`) in eine leere Datenbank einspielen.
+
+`/opt/paperclip/wiederherstellen.mjs`:
+```js
+import { createRequire } from "node:module";
+const N = "/opt/paperclip/lib/node_modules/paperclipai/node_modules/";
+const { runDatabaseRestore } = await import(N + "@paperclipai/db/dist/index.js");
+const pg = (await import(createRequire(N + "@paperclipai/db/dist/index.js").resolve("postgres"))).default;
+const basis = "postgres://paperclip:paperclip@127.0.0.1:54329/";
+const a = pg(basis + "postgres", { max: 1 }); await a`CREATE DATABASE paperclip`; await a.end();
+await runDatabaseRestore({ connectionString: basis + "paperclip", backupFile: process.argv[2] });
+const s = pg(basis + "paperclip", { max: 1 });
+console.log("vorher", JSON.stringify(await s`SELECT name, status FROM agents ORDER BY name`));
+await s`UPDATE agents SET status = 'paused'`;
+await s.end();
+```
+`/tmp/pcdb.sh`:
+```bash
+set -e; umask 077; export PATH=/opt/node/bin:$PATH; cd /home/agenten
+I=/home/agenten/.paperclip/instances/default
+P=/opt/paperclip/lib/node_modules/paperclipai/node_modules/@embedded-postgres/linux-x64/native
+export LD_LIBRARY_PATH=$P/lib
+mv $I/db $I/db.kopie
+printf paperclip > $I/.pw
+$P/bin/initdb -D $I/db -U paperclip --auth=password --pwfile=$I/.pw --encoding=UTF8 --locale=C --lc-messages=C; rm $I/.pw
+$P/bin/pg_ctl -D $I/db -o "-p 54329 -h 127.0.0.1 -k /tmp" -l $I/db-einspielen.log -w start
+trap '$P/bin/pg_ctl -D $I/db -w stop' EXIT
+node /opt/paperclip/wiederherstellen.mjs "$(ls $I/data/backups/paperclip-*.sql.gz | tail -1)"
+```
+Einspielen und ohne Zeitplan starten:
+```bash
+chmod 644 /opt/paperclip/wiederherstellen.mjs /tmp/pcdb.sh
+sudo -u agenten -H bash /tmp/pcdb.sh
+cp -a /wieder/etc/systemd/system/paperclip.service /wieder/etc/systemd/system/paperclip.service.d /etc/systemd/system/
+printf '[Service]\nEnvironment=HEARTBEAT_SCHEDULER_ENABLED=false\nEnvironment=PAPERCLIP_DB_BACKUP_ENABLED=false\n' > /etc/systemd/system/paperclip.service.d/99-test.conf
+systemctl daemon-reload && systemctl start paperclip
+curl -s http://127.0.0.1:3100/api/health
+```
+Heißt der Server anders als `talamund-1`, den Namen in `config.json` (`/home/agenten/.paperclip/instances/default/`) ersetzen und in `99-test.conf` `Environment=PAPERCLIP_PUBLIC_URL=https://NAME.tailc422f1.ts.net:8443` ergänzen. Die Liste „vorher“ aufheben: Sie zeigt, welche Agenten schon vor dem Ausfall pausiert waren (im Test nur General).
+
+## 8. ERPNext
+Erst wenn der Bau fertig ist und `docker images` `talamund/erpnext:16.64.0` zeigt:
+```bash
+DC=/opt/frappe/dc.sh; SITE=erp.talamund; f() { $DC exec -T backend "$@" </dev/null; }
+B=$(ls -d /wieder/var/backups/erpnext/20* | tail -1); P=/tmp/wieder/$(basename $B/*-database.sql.gz -database.sql.gz)
+PW=$(sed -n 's/^DB_PASSWORD=//p' /opt/frappe/.env)
+$DC up -d db redis-cache redis-queue          # warten, bis "$DC ps" bei db "healthy" zeigt
+$DC up -d --no-deps configurator; docker wait frappe-configurator-1
+$DC up -d --no-deps backend
+$DC cp $B backend:/tmp/wieder; $DC exec -T -u root backend chown -R frappe /tmp/wieder
+f bench new-site $SITE --mariadb-user-host-login-scope=% --db-root-username root --db-root-password "$PW" --admin-password "$(openssl rand -hex 24)"
+f bench --site $SITE set-config -p mute_emails 1
+f bench --site $SITE set-config -p pause_scheduler 1
+f bench --site $SITE --force restore $P-database.sql.gz --db-root-username root --db-root-password "$PW" --with-public-files $P-files.tar --with-private-files $P-private-files.tar
+$DC exec -T backend bash -c 'cd sites && ../env/bin/python -' <<'E'
+import json, glob
+alt = json.load(open(glob.glob("/tmp/wieder/*site_config*.json")[0])); p = "erp.talamund/site_config.json"; neu = json.load(open(p))
+for k in ("encryption_key", "flow_server_secret", "host_name"):
+    if k in alt: neu[k] = alt[k]
+json.dump(neu, open(p, "w"), indent=1)
+E
+f bench --site $SITE scheduler disable; f rm -rf /tmp/wieder; f bench --site $SITE clear-cache
+$DC up -d --no-deps websocket frontend
+```
+Ohne den alten `encryption_key` sind gespeicherte Passwörter und API-Schlüssel unlesbar. Heißt der Server anders, `host_name` anpassen.
+
+## 9. Zugang und Prüfung
+```bash
+tailscale serve --bg --https=443 http://127.0.0.1:8080
+tailscale serve --bg --https=8443 http://127.0.0.1:3100
+```
+Prüfen: Anmeldung in ERPNext und Paperclip mit den gewohnten Passwörtern, Firma und Kontenrahmen SKR04, Raven-Kanäle und Nachrichten, KI-Entwürfe, Paperclip-Aufgaben, Agenten und Budgets (Firma 50 $, Claude (API) 20 $).
+
+## 10. Ernstfall: wieder in Betrieb nehmen (nicht getestet)
+Nur wenn der alte Server endgültig aus ist.
+1. KI-Programme als Benutzer `ki` neu anmelden, falls die Anmeldungen weggelassen wurden.
+2. ERPNext: `mute_emails` und `pause_scheduler` auf 0 setzen, `f bench --site erp.talamund scheduler enable`, dann `/opt/frappe/dc.sh up -d`.
+3. Paperclip: `99-test.conf` löschen, `systemctl daemon-reload && systemctl enable paperclip && systemctl restart paperclip`. Agenten im Board einzeln wieder einschalten, den Verteiler zuletzt.
+4. Backup: Skript `/usr/local/sbin/talamund-backup` (root, 755) aus dem Backup bzw. Anhang, `talamund-backup.service` und `.timer` aus `/wieder/etc/systemd/system/`, dann `systemctl enable --now talamund-backup.timer`.
+5. Absicherung zuletzt: zuerst prüfen, dass `ssh admin@NAME` **über Tailscale** klappt. Dann `/wieder/etc/ssh/sshd_config.d/10-talamund.conf` übernehmen und `ufw` einrichten: `ufw allow in on tailscale0`, `ufw allow 41641/udp`, `ufw enable`. Danach ist SSH nur noch über Tailscale möglich.
+6. `/wieder` löschen, dort liegen Zugangsdaten.
+
+## Anhang: Backup-Skript
+Liegt in `/usr/local/sbin/talamund-backup`. Am 19.12.2026 war es noch **nicht** im Backup enthalten (Lücke, wird geschlossen). Wortlaut folgt.
