@@ -165,7 +165,7 @@ Nur wenn der alte Server endgültig aus ist.
 ## Anhang: Backup-Skript
 Liegt in `/usr/local/sbin/talamund-backup`. Seit dem 19.12.2026 sichert es auch sich selbst, die KI-Startskripte, den Merkstand der Brücke und die Protokolle. In älteren Ständen fehlen diese Ordner.
 
-Rechte: root, 700. Stand 19.12.2026 (mit --group-by host,tags). Keine Geheimnisse, Zugangsdaten nur aus /etc/restic/env.
+Rechte: root, 700. Stand 19.12.2026 (mit --group-by host,tags), SHA-256 c4c882cd76b16fbededb43d312d6e85625c199ce90702b0a09a0aa8ff14045ee. Keine Geheimnisse, Zugangsdaten nur aus /etc/restic/env.
 
 ```bash
 #!/bin/bash
