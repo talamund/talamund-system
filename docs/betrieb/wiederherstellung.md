@@ -165,7 +165,7 @@ Nur wenn der alte Server endgültig aus ist.
 ## Anhang: Backup-Skript
 Liegt in `/usr/local/sbin/talamund-backup`. Seit dem 19.12.2026 sichert es auch sich selbst, die KI-Startskripte, den Merkstand der Brücke und die Protokolle. In älteren Ständen fehlen diese Ordner.
 
-Rechte: root, 700. Stand 19.12.2026, SHA-256 11d9aa8856a2daf01035965174c331a4a07114cce858193501a3c4e4c835ef49. Keine Geheimnisse, Zugangsdaten nur aus /etc/restic/env.
+Rechte: root, 700. Stand 19.12.2026 (mit --group-by host,tags). Keine Geheimnisse, Zugangsdaten nur aus /etc/restic/env.
 
 ```bash
 #!/bin/bash
@@ -219,7 +219,7 @@ restic backup /etc /home /root /opt /var/backups \
   /usr/local/bin /usr/local/sbin /usr/local/lib/ki /var/lib/talamund /var/log/talamund \
   --exclude-caches --tag auto
 echo "Alte Staende aufraeumen"
-restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
+restic forget --group-by host,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 echo "Backup-Speicher pruefen"
 restic check
 if [ "$erp_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue ERPNext-Sicherung"; exit 1; fi
