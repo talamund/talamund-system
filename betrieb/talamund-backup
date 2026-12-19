@@ -45,7 +45,9 @@ set +a
 export RESTIC_CACHE_DIR=/var/cache/restic
 
 echo "Backup startet"
-restic backup /etc /home /root /opt /var/backups --exclude-caches --tag auto
+restic backup /etc /home /root /opt /var/backups \
+  /usr/local/bin /usr/local/sbin /usr/local/lib/ki /var/lib/talamund /var/log/talamund \
+  --exclude-caches --tag auto
 echo "Alte Staende aufraeumen"
 restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 echo "Backup-Speicher pruefen"
