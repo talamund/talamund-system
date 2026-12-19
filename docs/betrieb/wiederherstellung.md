@@ -158,9 +158,69 @@ Nur wenn der alte Server endgültig aus ist.
 1. KI-Programme als Benutzer `ki` neu anmelden, falls die Anmeldungen weggelassen wurden.
 2. ERPNext: `mute_emails` und `pause_scheduler` auf 0 setzen, `f bench --site erp.talamund scheduler enable`, dann `/opt/frappe/dc.sh up -d`.
 3. Paperclip: `99-test.conf` löschen, `systemctl daemon-reload && systemctl enable paperclip && systemctl restart paperclip`. Agenten im Board einzeln wieder einschalten, den Verteiler zuletzt.
-4. Backup: Skript `/usr/local/sbin/talamund-backup` (root, 755) aus dem Backup bzw. Anhang, `talamund-backup.service` und `.timer` aus `/wieder/etc/systemd/system/`, dann `systemctl enable --now talamund-backup.timer`.
+4. Backup: Skript `/usr/local/sbin/talamund-backup` (root, 700) aus dem Backup bzw. Anhang, `talamund-backup.service` und `.timer` aus `/wieder/etc/systemd/system/`, dann `systemctl enable --now talamund-backup.timer`.
 5. Absicherung zuletzt: zuerst prüfen, dass `ssh admin@NAME` **über Tailscale** klappt. Dann `/wieder/etc/ssh/sshd_config.d/10-talamund.conf` übernehmen und `ufw` einrichten: `ufw allow in on tailscale0`, `ufw allow 41641/udp`, `ufw enable`. Danach ist SSH nur noch über Tailscale möglich.
 6. `/wieder` löschen, dort liegen Zugangsdaten.
 
 ## Anhang: Backup-Skript
-Liegt in `/usr/local/sbin/talamund-backup`. Am 19.12.2026 war es noch **nicht** im Backup enthalten (Lücke, wird geschlossen). Wortlaut folgt.
+Liegt in `/usr/local/sbin/talamund-backup`. Am 19.12.2026 war es noch **nicht** im Backup enthalten (Lücke, wird geschlossen).
+
+Rechte: root, 700. Stand 19.12.2026 (vor der Pfad-Ergänzung), SHA-256 4bdcf4df30392fc7b6289e31a970ad1c0988603428e889f946feccf3901afebc. Keine Geheimnisse, Zugangsdaten nur aus /etc/restic/env.
+
+```bash
+#!/bin/bash
+# Taegliches Backup von talamund-1 mit restic auf IONOS Object Storage.
+# Zugangsdaten: /etc/restic/env, Backup-Passwort: /etc/restic/password
+set -euo pipefail
+export HOME=/root
+
+# --- ERPNext: Datenbank, Dateien und Site-Konfiguration sichern -------------
+ERP_ZIEL=/var/backups/erpnext
+erp_backup() {
+  local ts quelle
+  ts=$(date +%Y%m%d-%H%M%S)
+  quelle=/tmp/erpnext-sicherung
+  install -d -m 700 "$ERP_ZIEL" || return 1
+  rm -rf "$ERP_ZIEL"/.neu
+  /opt/frappe/dc.sh exec -T backend bash -c "rm -rf $quelle && mkdir -p $quelle" </dev/null || return 1
+  /opt/frappe/dc.sh exec -T backend bench --site erp.talamund backup --with-files --backup-path "$quelle" </dev/null || return 1
+  /opt/frappe/dc.sh cp "backend:$quelle" "$ERP_ZIEL/.neu" || return 1
+  /opt/frappe/dc.sh exec -T backend rm -rf "$quelle" </dev/null || return 1
+  gzip -t "$ERP_ZIEL"/.neu/*-database.sql.gz || return 1
+  chown -R root:root "$ERP_ZIEL/.neu" && chmod -R go= "$ERP_ZIEL/.neu" || return 1
+  mv "$ERP_ZIEL/.neu" "$ERP_ZIEL/$ts" || return 1
+  # nur die letzten 3 lokalen Staende behalten
+  find "$ERP_ZIEL" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort | head -n -3 | xargs -r rm -rf
+}
+erp_ok=1
+echo "ERPNext-Sicherung startet"
+if erp_backup; then echo "ERPNext-Sicherung fertig"; else erp_ok=0; echo "FEHLER: ERPNext-Sicherung fehlgeschlagen, das uebrige Backup laeuft weiter"; fi
+
+# --- Paperclip: frische Datenbank-Sicherung (zusaetzlich zur stuendlichen) -----
+pc_backup() {
+  local ziel=/home/agenten/.paperclip/instances/default/data/backups neu
+  sudo -u agenten -H env -C /home/agenten PATH=/opt/node/bin:/opt/paperclip/bin:/usr/bin:/bin \
+    PAPERCLIP_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 bash -c 'umask 077; timeout 600 paperclipai db:backup --json' </dev/null >/dev/null || return 1
+  neu=$(find "$ziel" -name 'paperclip-*.sql.gz' -mmin -15 | sort | tail -1)
+  [ -n "$neu" ] && gzip -t "$neu" || return 1
+}
+pc_ok=1
+echo "Paperclip-Sicherung startet"
+if pc_backup; then echo "Paperclip-Sicherung fertig"; else pc_ok=0; echo "FEHLER: Paperclip-Sicherung fehlgeschlagen, das uebrige Backup laeuft weiter"; fi
+
+# --- restic -----------------------------------------------------------------
+set -a
+. /etc/restic/env
+set +a
+export RESTIC_CACHE_DIR=/var/cache/restic
+
+echo "Backup startet"
+restic backup /etc /home /root /opt /var/backups --exclude-caches --tag auto
+echo "Alte Staende aufraeumen"
+restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
+echo "Backup-Speicher pruefen"
+restic check
+if [ "$erp_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue ERPNext-Sicherung"; exit 1; fi
+if [ "$pc_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue Paperclip-Sicherung"; exit 1; fi
+echo "Backup erfolgreich beendet"
+```
