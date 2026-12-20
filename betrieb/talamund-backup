@@ -38,6 +38,26 @@ pc_ok=1
 echo "Paperclip-Sicherung startet"
 if pc_backup; then echo "Paperclip-Sicherung fertig"; else pc_ok=0; echo "FEHLER: Paperclip-Sicherung fehlgeschlagen, das uebrige Backup laeuft weiter"; fi
 
+# --- Seafile: Datenbanken sichern (Dateiinhalte liegen in den IONOS-Buckets) --
+SF_ZIEL=/var/backups/seafile
+sf_backup() {
+  local ts
+  ts=$(date +%Y%m%d-%H%M%S)
+  install -d -m 700 "$SF_ZIEL" || return 1
+  rm -rf "$SF_ZIEL/.neu"
+  install -d -m 700 "$SF_ZIEL/.neu" || return 1
+  # Das Passwort kommt aus der Umgebung des Containers, nicht von der Kommandozeile
+  docker exec seafile-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb-dump -u root --single-transaction --quick --routines --triggers --databases ccnet_db seafile_db seahub_db' </dev/null \
+    | (umask 077; gzip > "$SF_ZIEL/.neu/seafile-db.sql.gz") || return 1
+  gzip -dc "$SF_ZIEL/.neu/seafile-db.sql.gz" | tail -n 1 | grep -q 'Dump completed' || return 1
+  mv "$SF_ZIEL/.neu" "$SF_ZIEL/$ts" || return 1
+  # nur die letzten 3 lokalen Staende behalten
+  find "$SF_ZIEL" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort | head -n -3 | xargs -r rm -rf
+}
+sf_ok=1
+echo "Seafile-Sicherung startet"
+if sf_backup; then echo "Seafile-Sicherung fertig"; else sf_ok=0; echo "FEHLER: Seafile-Sicherung fehlgeschlagen, das uebrige Backup laeuft weiter"; fi
+
 # --- restic -----------------------------------------------------------------
 set -a
 . /etc/restic/env
@@ -47,6 +67,9 @@ export RESTIC_CACHE_DIR=/var/cache/restic
 echo "Backup startet"
 restic backup /etc /home /root /opt /var/backups \
   /usr/local/bin /usr/local/sbin /usr/local/lib/ki /var/lib/talamund /var/log/talamund \
+  --exclude /opt/seafile-mysql \
+  --exclude /opt/seafile-data/seafile/seafile-data/httptemp \
+  --exclude /opt/seafile-data/seafile/seafile-data/tmpfiles \
   --exclude-caches --tag auto
 echo "Alte Staende aufraeumen"
 restic forget --group-by host,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
@@ -54,4 +77,5 @@ echo "Backup-Speicher pruefen"
 restic check
 if [ "$erp_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue ERPNext-Sicherung"; exit 1; fi
 if [ "$pc_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue Paperclip-Sicherung"; exit 1; fi
+if [ "$sf_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue Seafile-Sicherung"; exit 1; fi
 echo "Backup erfolgreich beendet"
