@@ -56,7 +56,7 @@ Phase 1 (Server, Backup, ERPNext, Raven, Orchestrator, Adapter, Freigaben) – P
 - 19.12.2026 Plan von Karsten freigegeben (https://claude.ai/artifact/HqDrsf3NkFdhZzJYuAjz99).
 - 20.12. eingerichtet: Seafile Pro 14.0.12 in /opt/seafile, eigene MariaDB 10.11 + Redis 8 (RAM-Grenzen 2G/1G/256M), nur 127.0.0.1:8090, https://talamund-1.tailc422f1.ts.net:9443 (tailscale serve). Ohne Caddy, SeaDoc, SeaSearch. Admin karsten@talamund.local (Passwort /root/seafile-admin-password + Passwort-Manager).
 - Speicher: 3 Buckets talamund-seafile-commit/fs/block-1508 (eu-central-3), eigener IONOS-Benutzer „seafile“ mit Bucket-Policy; Zugriff auf Backup-Bucket getestet: verweigert. Öffentliche IP: 9443/8090 zu.
-- Versionen + Papierkorb 60 Tage, Kontingent 300 GB, seafile-gc.timer monatlich (-r offen, Karsten entscheidet).
+- Versionen + Papierkorb 60 Tage, Kontingent 300 GB, seafile-gc.timer monatlich (mit -r, Karsten ja 20.12.).
 - Backup-Skript: Seafile-DB-Abzug nach /var/backups/seafile, Ausschlüsse /opt/seafile-mysql und Seafile-Temp. sha256 f1c63ee8…1843a.
 - RAM nach Start: 5,4 GiB belegt (vorher 4,6), ERPNext/Paperclip unverändert erreichbar.
 - Offen: erster nächtlicher Lauf mit Seafile-Schritt prüfen, Rücksicherung der Seafile-DB testen, PC (SeaDrive) und Handy (App, Kamera-Upload) einrichten, Abnahme.
