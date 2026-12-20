@@ -11,6 +11,7 @@ Schritte mit **(nicht getestet)** gehören zum Ernstfall, liefen im Test aber ni
 - Region: `eu-central-3`
 - Adresse: `s3:https://s3.eu-central-3.ionoscloud.com/talamund-backup-center-1508`
 - Zugänge zu IONOS und Tailscale, Anmeldungen für ERPNext und Paperclip
+- Seafile: S3-Schlüssel des IONOS-Benutzers „seafile“ und das Seafile-Admin-Passwort (karsten@talamund.local)
 
 ## Regeln gegen Doppelbetrieb
 - Läuft talamund-1 noch, darf der neue Server **nie** ins Backup schreiben: kein `restic backup`, `forget` oder `prune`, kein Backup-Timer.
@@ -162,10 +163,28 @@ Nur wenn der alte Server endgültig aus ist.
 5. Absicherung zuletzt: zuerst prüfen, dass `ssh admin@NAME` **über Tailscale** klappt. Dann `/wieder/etc/ssh/sshd_config.d/10-talamund.conf` übernehmen und `ufw` einrichten: `ufw allow in on tailscale0`, `ufw allow 41641/udp`, `ufw enable`. Danach ist SSH nur noch über Tailscale möglich.
 6. `/wieder` löschen, dort liegen Zugangsdaten.
 
-## Anhang: Backup-Skript
-Liegt in `/usr/local/sbin/talamund-backup`. Seit dem 19.12.2026 sichert es auch sich selbst, die KI-Startskripte, den Merkstand der Brücke und die Protokolle. In älteren Ständen fehlen diese Ordner.
+## 11. Seafile (nicht getestet, seit 20.12.2026)
+Die Dateien liegen **nicht** im Backup, sondern in eigenen Buckets (`talamund-seafile-commit-1508`, `-fs-1508`, `-block-1508`, eu-central-3). Das Backup enthält nur die Seafile-Datenbank (`/var/backups/seafile/<Zeit>/seafile-db.sql.gz`) und die Konfiguration (`/opt/seafile`, `/opt/seafile-data/seafile/conf`). Mit beidem greift ein neuer Server wieder auf dieselben Buckets zu. Die Rücksicherung der Datenbank aus restic in einen Wegwerf-Container wurde am 20.12.2026 getestet (alle 195 Tabellen, Zahlen gleich), ein kompletter Neuaufbau noch nicht.
 
-Rechte: root, 700. Stand 19.12.2026 (mit --group-by host,tags), SHA-256 c4c882cd76b16fbededb43d312d6e85625c199ce90702b0a09a0aa8ff14045ee. Keine Geheimnisse, Zugangsdaten nur aus /etc/restic/env.
+**Doppelbetrieb:** Läuft talamund-1 noch, teilt sich ein Test-Server dieselben Buckets. Dort dann nichts hochladen und den Timer `seafile-gc` **nicht** einrichten, sonst kann die Bereinigung Daten des echten Servers löschen.
+
+```bash
+cp -a /wieder/opt/seafile /opt/seafile
+mkdir -p /opt/seafile-data/seafile
+cp -a /wieder/opt/seafile-data/seafile/conf /opt/seafile-data/seafile/conf
+cd /opt/seafile && docker compose up -d db
+sleep 20
+gzip -dc "$(ls -d /wieder/var/backups/seafile/20* | sort | tail -1)/seafile-db.sql.gz" \
+  | docker exec -i seafile-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -u root'
+docker compose up -d
+tailscale serve --bg --https=9443 http://127.0.0.1:8090
+```
+Heißt der Server anders, in `/opt/seafile/.env` `SEAFILE_SERVER_HOSTNAME` und `CSRF_TRUSTED_ORIGINS` anpassen. Prüfen: Anmeldung unter `https://NAME:9443`, Bibliotheken sichtbar, eine Datei herunterladen. Im Ernstfall danach `seafile-gc.service` und `.timer` aus `/wieder/etc/systemd/system/` übernehmen und `systemctl enable --now seafile-gc.timer`.
+
+## Anhang: Backup-Skript
+Liegt in `/usr/local/sbin/talamund-backup`. Seit dem 19.12.2026 sichert es auch sich selbst, die KI-Startskripte, den Merkstand der Brücke und die Protokolle, seit dem 20.12.2026 auch die Seafile-Datenbank. In älteren Ständen fehlt das.
+
+Rechte: root, 700. Stand 20.12.2026 (mit Seafile-Schritt), SHA-256 f1c63ee87e46160b104b3a60d626617aac7b9e3fa63d139b64955221ede1843a. Keine Geheimnisse, Zugangsdaten nur aus /etc/restic/env.
 
 ```bash
 #!/bin/bash
@@ -208,6 +227,26 @@ pc_ok=1
 echo "Paperclip-Sicherung startet"
 if pc_backup; then echo "Paperclip-Sicherung fertig"; else pc_ok=0; echo "FEHLER: Paperclip-Sicherung fehlgeschlagen, das uebrige Backup laeuft weiter"; fi
 
+# --- Seafile: Datenbanken sichern (Dateiinhalte liegen in den IONOS-Buckets) --
+SF_ZIEL=/var/backups/seafile
+sf_backup() {
+  local ts
+  ts=$(date +%Y%m%d-%H%M%S)
+  install -d -m 700 "$SF_ZIEL" || return 1
+  rm -rf "$SF_ZIEL/.neu"
+  install -d -m 700 "$SF_ZIEL/.neu" || return 1
+  # Das Passwort kommt aus der Umgebung des Containers, nicht von der Kommandozeile
+  docker exec seafile-mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb-dump -u root --single-transaction --quick --routines --triggers --databases ccnet_db seafile_db seahub_db' </dev/null \
+    | (umask 077; gzip > "$SF_ZIEL/.neu/seafile-db.sql.gz") || return 1
+  gzip -dc "$SF_ZIEL/.neu/seafile-db.sql.gz" | tail -n 1 | grep -q 'Dump completed' || return 1
+  mv "$SF_ZIEL/.neu" "$SF_ZIEL/$ts" || return 1
+  # nur die letzten 3 lokalen Staende behalten
+  find "$SF_ZIEL" -mindepth 1 -maxdepth 1 -type d -name '20*' | sort | head -n -3 | xargs -r rm -rf
+}
+sf_ok=1
+echo "Seafile-Sicherung startet"
+if sf_backup; then echo "Seafile-Sicherung fertig"; else sf_ok=0; echo "FEHLER: Seafile-Sicherung fehlgeschlagen, das uebrige Backup laeuft weiter"; fi
+
 # --- restic -----------------------------------------------------------------
 set -a
 . /etc/restic/env
@@ -217,6 +256,9 @@ export RESTIC_CACHE_DIR=/var/cache/restic
 echo "Backup startet"
 restic backup /etc /home /root /opt /var/backups \
   /usr/local/bin /usr/local/sbin /usr/local/lib/ki /var/lib/talamund /var/log/talamund \
+  --exclude /opt/seafile-mysql \
+  --exclude /opt/seafile-data/seafile/seafile-data/httptemp \
+  --exclude /opt/seafile-data/seafile/seafile-data/tmpfiles \
   --exclude-caches --tag auto
 echo "Alte Staende aufraeumen"
 restic forget --group-by host,tags --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
@@ -224,5 +266,6 @@ echo "Backup-Speicher pruefen"
 restic check
 if [ "$erp_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue ERPNext-Sicherung"; exit 1; fi
 if [ "$pc_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue Paperclip-Sicherung"; exit 1; fi
+if [ "$sf_ok" -ne 1 ]; then echo "Backup beendet, aber OHNE neue Seafile-Sicherung"; exit 1; fi
 echo "Backup erfolgreich beendet"
 ```
